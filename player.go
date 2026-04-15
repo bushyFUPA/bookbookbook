@@ -263,18 +263,20 @@ func (m playerModel) View() string {
 	b.WriteString("\n\n")
 
 	// Progress bar
-	barWidth := inner - 16 // room for timestamps
-	if barWidth < 8 {
-		barWidth = 8
-	}
-
 	pct := 0.0
 	if m.dur > 0 {
 		pct = float64(m.pos) / float64(m.dur)
 	}
 
-	posStr := styleAccent.Render(formatDuration(m.pos))
-	durStr := styleMuted.Render(formatDuration(m.dur))
+	posText := formatDuration(m.pos)
+	durText := formatDuration(m.dur)
+	posStr := styleAccent.Render(posText)
+	durStr := styleMuted.Render(durText)
+	// 2 (left pad) + len(pos) + 1 (space) + bar + 1 (space) + len(dur)
+	barWidth := inner - len(posText) - len(durText) - 4
+	if barWidth < 8 {
+		barWidth = 8
+	}
 	bar := renderProgressBar(pct, barWidth)
 
 	b.WriteString("  " + posStr + " " + bar + " " + durStr)

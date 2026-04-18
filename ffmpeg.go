@@ -21,10 +21,12 @@ type ffmpegStreamer struct {
 	format       beep.Format
 	totalSamples int
 
-	position int // in samples
-	cmd      *exec.Cmd
-	pipe     io.ReadCloser
-	readBuf  []byte
+	speed       float64 // atempo factor (1.0 = normal)
+	seekBase    int     // original-audio sample position of last seek/start
+	outputCount int     // samples read from ffmpeg output since last seek/start
+	cmd         *exec.Cmd
+	pipe        io.ReadCloser
+	readBuf     []byte
 }
 
 // ffprobeInfo is the subset of ffprobe JSON output we need.
@@ -73,7 +75,7 @@ func loadChapters(path string) ([]Chapter, error) {
 	return chapters, nil
 }
 
-func newFFmpegStreamer(path string) (*ffmpegStreamer, beep.Format, error) {
+func newFFmpegStreamer(path string, speed float64) (*ffmpegStreamer, beep.Format, error) {
 	info, err := ffprobe(path)
 	if err != nil {
 		return nil, beep.Format{}, fmt.Errorf("ffprobe: %w", err)
@@ -105,10 +107,15 @@ func newFFmpegStreamer(path string) (*ffmpegStreamer, beep.Format, error) {
 		Precision:   2,
 	}
 
+	if speed < 1.0 {
+		speed = 1.0
+	}
+
 	s := &ffmpegStreamer{
 		path:         path,
 		format:       format,
 		totalSamples: totalSamples,
+		speed:        speed,
 		readBuf:      make([]byte, 4096),
 	}
 
@@ -146,11 +153,16 @@ func (s *ffmpegStreamer) startAt(samplePos int) error {
 		"-v", "quiet",
 		"-ss", strconv.FormatFloat(offsetSec, 'f', 6, 64),
 		"-i", s.path,
+	}
+	if s.speed != 1.0 {
+		args = append(args, "-filter:a", fmt.Sprintf("atempo=%.2f", s.speed))
+	}
+	args = append(args,
 		"-f", "s16le",
 		"-ar", strconv.Itoa(int(s.format.SampleRate)),
 		"-ac", strconv.Itoa(s.format.NumChannels),
 		"pipe:1",
-	}
+	)
 	cmd := exec.Command("ffmpeg", args...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -161,7 +173,8 @@ func (s *ffmpegStreamer) startAt(samplePos int) error {
 	}
 	s.cmd = cmd
 	s.pipe = pipe
-	s.position = samplePos
+	s.seekBase = samplePos
+	s.outputCount = 0
 	return nil
 }
 
@@ -184,7 +197,7 @@ func (s *ffmpegStreamer) Stream(samples [][2]float64) (n int, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.pipe == nil || s.position >= s.totalSamples {
+	if s.pipe == nil || s.currentPos() >= s.totalSamples {
 		return 0, false
 	}
 
@@ -222,7 +235,7 @@ func (s *ffmpegStreamer) Stream(samples [][2]float64) (n int, ok bool) {
 		}
 	}
 
-	s.position += completeSamples
+	s.outputCount += completeSamples
 	if completeSamples == 0 {
 		return 0, false
 	}
@@ -232,14 +245,28 @@ func (s *ffmpegStreamer) Stream(samples [][2]float64) (n int, ok bool) {
 // Err implements beep.Streamer.
 func (s *ffmpegStreamer) Err() error { return nil }
 
+// currentPos returns the estimated position in original-audio samples.
+func (s *ffmpegStreamer) currentPos() int {
+	return s.seekBase + int(float64(s.outputCount)*s.speed)
+}
+
 // Len returns total samples.
 func (s *ffmpegStreamer) Len() int { return s.totalSamples }
 
-// Position returns current sample position.
+// Position returns current sample position in original-audio space.
 func (s *ffmpegStreamer) Position() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.position
+	return s.currentPos()
+}
+
+// SetSpeed restarts ffmpeg at the current position with a new atempo value.
+func (s *ffmpegStreamer) SetSpeed(speed float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pos := s.currentPos()
+	s.speed = speed
+	return s.startAt(pos)
 }
 
 // Seek restarts ffmpeg at the given sample position.

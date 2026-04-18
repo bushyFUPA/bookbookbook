@@ -2,18 +2,12 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/faiface/beep"
 	"github.com/faiface/beep/effects"
-	"github.com/faiface/beep/flac"
-	"github.com/faiface/beep/mp3"
 	"github.com/faiface/beep/speaker"
-	"github.com/faiface/beep/vorbis"
 )
 
 type PlayerState int
@@ -31,6 +25,13 @@ const (
 	volumeStep    = 0.2
 )
 
+const (
+	speedMin     = 1.0
+	speedMax     = 2.0
+	speedDefault = 1.0
+	speedStep    = 0.1
+)
+
 type AudioPlayer struct {
 	mu       sync.Mutex
 	state    PlayerState
@@ -40,7 +41,8 @@ type AudioPlayer struct {
 	muted    bool
 	format   beep.Format
 	streamer beep.StreamSeekCloser
-	file     *os.File
+	ffStream *ffmpegStreamer
+	speed    float64
 	path     string
 	done     chan struct{}
 	lastRate beep.SampleRate
@@ -51,6 +53,7 @@ func newAudioPlayer() *AudioPlayer {
 		state:    StateStopped,
 		done:     make(chan struct{}, 1),
 		volLevel: volumeDefault,
+		speed:    speedDefault,
 	}
 }
 
@@ -60,44 +63,13 @@ func (p *AudioPlayer) Load(path string) error {
 
 	p.closeCurrentLocked()
 
-	f, err := os.Open(path)
+	fs, format, err := newFFmpegStreamer(path, p.speed)
 	if err != nil {
-		return fmt.Errorf("open: %w", err)
+		return fmt.Errorf("ffmpeg: %w", err)
 	}
 
-	ext := strings.ToLower(filepath.Ext(path))
-	var streamer beep.StreamSeekCloser
-	var format beep.Format
-
-	switch ext {
-	case ".mp3":
-		streamer, format, err = mp3.Decode(f)
-	case ".ogg":
-		streamer, format, err = vorbis.Decode(f)
-	case ".flac":
-		streamer, format, err = flac.Decode(f)
-	case ".m4b", ".m4a":
-		f.Close() // ffmpegStreamer opens the file itself via ffmpeg
-		f = nil
-		var fs *ffmpegStreamer
-		fs, format, err = newFFmpegStreamer(path)
-		if err != nil {
-			return fmt.Errorf("ffmpeg: %w", err)
-		}
-		streamer = fs
-	default:
-		f.Close()
-		return fmt.Errorf("unsupported format: %s", ext)
-	}
-	if err != nil {
-		if f != nil {
-			f.Close()
-		}
-		return fmt.Errorf("decode: %w", err)
-	}
-
-	p.file = f
-	p.streamer = streamer
+	p.ffStream = fs
+	p.streamer = fs
 	p.format = format
 	p.path = path
 	p.state = StateStopped
@@ -299,6 +271,39 @@ func (p *AudioPlayer) Muted() bool {
 	return p.muted
 }
 
+func (p *AudioPlayer) SetSpeed(speed float64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if speed < speedMin {
+		speed = speedMin
+	}
+	if speed > speedMax {
+		speed = speedMax
+	}
+	p.speed = speed
+
+	if p.ffStream != nil {
+		speaker.Lock()
+		p.ffStream.SetSpeed(speed)
+		speaker.Unlock()
+	}
+}
+
+func (p *AudioPlayer) AdjustSpeed(delta float64) {
+	p.mu.Lock()
+	speed := p.speed + delta
+	p.mu.Unlock()
+
+	p.SetSpeed(speed)
+}
+
+func (p *AudioPlayer) Speed() float64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.speed
+}
+
 func (p *AudioPlayer) Stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -322,10 +327,7 @@ func (p *AudioPlayer) closeCurrentLocked() {
 		p.streamer.Close()
 		p.streamer = nil
 	}
-	if p.file != nil {
-		p.file.Close()
-		p.file = nil
-	}
+	p.ffStream = nil
 	p.state = StateStopped
 }
 

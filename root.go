@@ -75,6 +75,12 @@ func (m rootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case resumeStateMsg:
 		m.player.queue = msg.state.Queue
 		m.player.queueIdx = msg.state.QueueIdx
+		// Restore speed before loading so ffmpeg starts with the right atempo.
+		speed := msg.state.Speed
+		if speed < speedMin {
+			speed = speedDefault
+		}
+		m.audio.SetSpeed(speed)
 		cmd := m.player.loadTrack(msg.state.QueueIdx)
 		// Seek to saved position after load completes via a follow-up
 		pos := msg.state.Position
@@ -252,6 +258,7 @@ func (m rootModel) quitCmd() tea.Cmd {
 				QueueIdx:   m.player.queueIdx,
 				Position:   m.player.pos,
 				BrowserDir: m.browser.dir,
+				Speed:      m.audio.Speed(),
 			})
 		}
 		return tea.Quit()

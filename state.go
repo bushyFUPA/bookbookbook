@@ -12,6 +12,7 @@ type savedState struct {
 	QueueIdx   int           `json:"queue_idx"`
 	Position   time.Duration `json:"position"`
 	BrowserDir string        `json:"browser_dir"`
+	Speed      float64       `json:"speed"`
 }
 
 func statePath() string {

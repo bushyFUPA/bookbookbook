@@ -25,6 +25,8 @@ type playerKeyMap struct {
 	VolUp     key.Binding
 	VolDown   key.Binding
 	Mute      key.Binding
+	SpeedUp   key.Binding
+	SpeedDown key.Binding
 	Browser   key.Binding
 	Quit      key.Binding
 	JumpFwd   key.Binding
@@ -43,6 +45,8 @@ var playerKeys = playerKeyMap{
 	VolUp:     key.NewBinding(key.WithKeys("+", "="), key.WithHelp("+", "vol up")),
 	VolDown:   key.NewBinding(key.WithKeys("-"), key.WithHelp("-", "vol down")),
 	Mute:      key.NewBinding(key.WithKeys("m"), key.WithHelp("m", "mute")),
+	SpeedUp:   key.NewBinding(key.WithKeys(">"), key.WithHelp(">", "speed up")),
+	SpeedDown: key.NewBinding(key.WithKeys("<"), key.WithHelp("<", "speed down")),
 	Browser:   key.NewBinding(key.WithKeys("b", "escape"), key.WithHelp("b", "browser")),
 	Quit:      key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 	Chapters:  key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "chapters")),
@@ -202,6 +206,12 @@ func (m playerModel) Update(msg tea.Msg) (playerModel, tea.Cmd) {
 
 		case key.Matches(msg, playerKeys.Mute):
 			m.audio.ToggleMute()
+
+		case key.Matches(msg, playerKeys.SpeedUp):
+			m.audio.AdjustSpeed(speedStep)
+
+		case key.Matches(msg, playerKeys.SpeedDown):
+			m.audio.AdjustSpeed(-speedStep)
 		}
 	}
 	return m, nil
@@ -259,7 +269,8 @@ func (m playerModel) View() string {
 		)
 	}
 	volStr := "  " + renderVolumeBar(m.audio.Volume(), m.audio.Muted(), 12)
-	b.WriteString("  " + stateStr + trackInfo + volStr)
+	speedStr := "  " + styleMuted.Render(fmt.Sprintf("%.1fx", m.audio.Speed()))
+	b.WriteString("  " + stateStr + trackInfo + volStr + speedStr)
 	b.WriteString("\n\n")
 
 	// Progress bar
@@ -330,7 +341,7 @@ func (m playerModel) View() string {
 	if len(m.chapters) > 0 {
 		chHelp = "  c chapters"
 	}
-	help := styleMuted.Render("  space play/pause  ←/→ ±30s  H/L ±5m  +/- volume  m mute  n/N next/prev  b browser  q quit" + chHelp)
+	help := styleMuted.Render("  space play/pause  ←/→ ±30s  H/L ±5m  +/- volume  m mute  </> speed  n/N next/prev  b browser  q quit" + chHelp)
 	b.WriteString(help)
 
 	playerView := stylePlayerBox.Width(w - 2).Render(b.String())
